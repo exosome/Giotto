@@ -1,0 +1,6 @@
+sample,fastq_1,fastq_2,strandedness
+ATHLETE_001,../data/raw/fastq/ATHLETE_001_R1.fastq.gz,../data/raw/fastq/ATHLETE_001_R2.fastq.gz,auto
+ATHLETE_002,../data/raw/fastq/ATHLETE_002_R1.fastq.gz,../data/raw/fastq/ATHLETE_002_R2.fastq.gz,auto
+ATHLETE_003,../data/raw/fastq/ATHLETE_003_R1.fastq.gz,../data/raw/fastq/ATHLETE_003_R2.fastq.gz,auto
+CONTROL_001,../data/raw/fastq/CONTROL_001_R1.fastq.gz,../data/raw/fastq/CONTROL_001_R2.fastq.gz,auto
+CONTROL_002,../data/raw/fastq/CONTROL_002_R1.fastq.gz,../data/raw/fastq/CONTROL_002_R2.fastq.gz,auto

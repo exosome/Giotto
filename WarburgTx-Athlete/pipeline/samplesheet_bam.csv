@@ -1,0 +1,6 @@
+sample,bam,strandedness
+ATHLETE_001,../data/raw/bam/ATHLETE_001.bam,forward
+ATHLETE_002,../data/raw/bam/ATHLETE_002.bam,forward
+ATHLETE_003,../data/raw/bam/ATHLETE_003.bam,forward
+CONTROL_001,../data/raw/bam/CONTROL_001.bam,forward
+CONTROL_002,../data/raw/bam/CONTROL_002.bam,forward

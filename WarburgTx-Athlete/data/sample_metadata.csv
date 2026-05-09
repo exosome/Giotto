@@ -1,0 +1,6 @@
+sample_id,condition,sex,age,sport,tissue,batch,starting_material
+ATHLETE_001,athlete,M,25,cycling,muscle,batch1,fastq
+ATHLETE_002,athlete,M,27,running,muscle,batch1,fastq
+ATHLETE_003,athlete,F,23,triathlon,muscle,batch1,bam
+CONTROL_001,control,M,26,sedentary,muscle,batch1,fastq
+CONTROL_002,control,F,24,sedentary,muscle,batch1,bam
