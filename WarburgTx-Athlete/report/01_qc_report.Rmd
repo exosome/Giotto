@@ -1,0 +1,152 @@
+---
+title: "WarburgTx Athlete RNA-seq — QC Report"
+subtitle: "Technical Quality Control"
+author: "WarburgTx Bioinformatics"
+date: "`r format(Sys.time(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    number_sections: true
+    theme: cosmo
+    highlight: tango
+    css: assets/style.css
+    code_folding: hide
+    df_print: paged
+    self_contained: true
+params:
+  se_path:      "../data/processed/counts/se_gene_counts.rds"
+  se_filt_path: "../data/processed/counts/se_filtered.rds"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 6, dpi = 150)
+library(here)
+library(SummarizedExperiment)
+library(DESeq2)
+library(edgeR)
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+library(tibble)
+library(kableExtra)
+library(pheatmap)
+source(here("R", "08_visualisations.R"))
+```
+
+# Overview
+
+This report documents the **technical quality** of the WarburgTx Athlete RNA-seq data. Review this report and confirm all QC sections pass before interpreting any biological results in `02_biology_report.html`.
+
+---
+
+# Sample Metadata
+
+```{r metadata}
+se   <- readRDS(params$se_path)
+meta <- as.data.frame(colData(se))
+
+meta |>
+  select(sample_id, condition, sex, age, sport, tissue, batch, starting_material) |>
+  kable(caption = "Sample metadata") |>
+  kable_styling(bootstrap_options = c("striped","hover","condensed"),
+                full_width = FALSE)
+```
+
+---
+
+# Library Sizes
+
+```{r lib_sizes, fig.cap="Total mapped read counts per sample. Samples more than 3 SD below the group mean (log-scale) are flagged for review."}
+lib_df <- tibble(
+  sample    = colnames(se),
+  lib_size  = colSums(assay(se, "counts")),
+  condition = meta$condition
+)
+
+ggplot(lib_df, aes(x = reorder(sample, lib_size), y = lib_size / 1e6, fill = condition)) +
+  geom_col() +
+  coord_flip() +
+  scale_fill_manual(values = c(control = "#4393C3", athlete = "#D6604D")) +
+  labs(x = NULL, y = "Library size (millions reads)", title = "Library sizes per sample") +
+  theme_minimal(base_size = 13)
+```
+
+**Median library size:** `r round(median(lib_df$lib_size) / 1e6, 1)` M reads
+**Min:** `r round(min(lib_df$lib_size) / 1e6, 1)` M | **Max:** `r round(max(lib_df$lib_size) / 1e6, 1)` M
+
+```{r lib_flag}
+log_libs <- log10(lib_df$lib_size)
+low_flag <- lib_df$sample[log_libs < (mean(log_libs) - 3 * sd(log_libs))]
+
+if (length(low_flag) > 0) {
+  cat("⚠️ Low-library samples flagged:", paste(low_flag, collapse = ", "))
+} else {
+  cat("✓ All samples pass library size QC.")
+}
+```
+
+---
+
+# Gene Filtering
+
+```{r gene_filter}
+se_filt  <- readRDS(params$se_filt_path)
+n_before <- nrow(se)
+n_after  <- nrow(se_filt)
+```
+
+Gene filtering applied with `edgeR::filterByExpr` (min.count = 10, min.total.count = 15):
+
+- **Before filtering:** `r format(n_before, big.mark=",")` genes
+- **After filtering:** `r format(n_after, big.mark=",")` genes retained (`r round(100*n_after/n_before, 1)`%)
+
+---
+
+# PCA — Pre-DE
+
+```{r pca_pre, fig.cap="PCA of VST-normalised counts. Samples should cluster by condition. Strong clustering by batch or other technical variables may indicate confounding that needs to be addressed in the DESeq2 design."}
+dds_qc <- DESeqDataSet(se_filt, design = ~condition)
+dds_qc <- estimateSizeFactors(dds_qc)
+vst_qc <- vst(dds_qc, blind = TRUE)
+
+pca_data <- plotPCA(vst_qc, intgroup = c("condition", "sex"), returnData = TRUE)
+pct_var  <- round(100 * attr(pca_data, "percentVar"), 1)
+
+ggplot(pca_data, aes(x = PC1, y = PC2, colour = condition, shape = sex)) +
+  geom_point(size = 4) +
+  geom_text_repel(aes(label = name), size = 3, show.legend = FALSE) +
+  scale_colour_manual(values = c(control = "#4393C3", athlete = "#D6604D")) +
+  labs(x = paste0("PC1: ", pct_var[1], "% variance"),
+       y = paste0("PC2: ", pct_var[2], "% variance"),
+       title = "PCA — VST normalised counts (blind = TRUE)") +
+  theme_minimal(base_size = 13)
+```
+
+---
+
+# Sample Correlation Heatmap
+
+```{r corr_heatmap, fig.width=8, fig.height=7, fig.cap="Pairwise Spearman correlation of VST-normalised counts. Samples from the same condition should have high correlation (>0.90)."}
+cor_mat <- cor(assay(vst_qc))
+ann_col <- data.frame(condition = meta$condition, sex = meta$sex,
+                      row.names = colnames(se_filt))
+pheatmap(cor_mat,
+         annotation_col    = ann_col,
+         annotation_colors = list(condition = c(athlete = "#D6604D", control = "#4393C3")),
+         color    = colorRampPalette(c("#4393C3", "white", "#D6604D"))(100),
+         main     = "Sample correlation (VST)",
+         fontsize = 10)
+```
+
+---
+
+# Session Info
+
+```{r session}
+sessionInfo()
+```

@@ -1,0 +1,245 @@
+---
+title: "WarburgTx Athlete RNA-seq — Biology Report"
+subtitle: "Elite Athletes vs Controls: Differential Expression & Pathway Analysis"
+author: "WarburgTx Bioinformatics"
+date: "`r format(Sys.time(), '%d %B %Y')`"
+output:
+  html_document:
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 3
+    number_sections: true
+    theme: cosmo
+    highlight: tango
+    css: assets/style.css
+    code_folding: hide
+    df_print: paged
+    self_contained: true
+params:
+  dds_path:      "../data/processed/deseq2_dds.rds"
+  results_path:  "../data/processed/deseq2_results.rds"
+  enrich_path:   "../data/processed/enrichment_results.rds"
+  gsea_path:     "../data/processed/gsea_results.rds"
+  gtex_path:     "../data/processed/gtex_comparison.rds"
+  geo_path:      "../data/processed/geo_comparison.rds"
+  padj_thresh:   0.05
+  lfc_thresh:    1.0
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE,
+                      fig.width = 10, fig.height = 7, dpi = 150)
+library(here)
+library(DESeq2)
+library(SummarizedExperiment)
+library(clusterProfiler)
+library(enrichplot)
+library(fgsea)
+library(ggplot2)
+library(ggrepel)
+library(dplyr)
+library(tibble)
+library(kableExtra)
+library(DT)
+source(here("R", "08_visualisations.R"))
+```
+
+---
+
+# Executive Summary
+
+```{r summary}
+res_df    <- readRDS(params$results_path)
+n_up      <- sum(res_df$significance == "up",   na.rm = TRUE)
+n_down    <- sum(res_df$significance == "down",  na.rm = TRUE)
+n_total   <- sum(res_df$significance %in% c("up","down"), na.rm = TRUE)
+```
+
+| Metric | Value |
+|---|---|
+| Up-regulated in athletes (padj < `r params$padj_thresh`, \|LFC\| > `r params$lfc_thresh`) | **`r n_up`** |
+| Down-regulated in athletes | **`r n_down`** |
+| Total DEGs | **`r n_total`** |
+
+> **Note:** With a small number of controls, statistical power is limited.
+> Biological significance should be considered alongside statistical thresholds.
+
+---
+
+# Methods
+
+| Step | Tool | Version |
+|---|---|---|
+| Upstream pipeline | nf-core/rnaseq | 3.14.0 |
+| Alignment | STAR | 2.7.11a |
+| Quantification | Salmon | 1.10 |
+| Import | tximeta | 1.22.x |
+| Differential expression | DESeq2 | 1.44.x |
+| LFC shrinkage | apeglm | 1.26.x |
+| GO/KEGG enrichment | clusterProfiler | 4.12.x |
+| Reactome enrichment | ReactomePA | 1.48.x |
+| GSEA | fgsea (multilevel) | 1.30.x |
+| Gene sets | MSigDB via msigdbr | 7.5.1 |
+| Public comparisons | GEOquery + GTEx v10 | — |
+
+Design formula used in DESeq2: see `R/03_deseq2_de.R` output for the adaptive formula applied to your data.
+
+---
+
+# Differential Expression
+
+## Volcano Plot
+
+```{r volcano, fig.cap="Volcano plot. Red = up-regulated in athletes; blue = down-regulated. Top 20 DEGs labelled."}
+plot_volcano(res_df, fc_thresh = params$lfc_thresh, padj_thresh = params$padj_thresh,
+             label_top_n = 20)
+```
+
+## MA Plot
+
+```{r ma_plot, fig.cap="MA plot (mean expression vs log2 fold change). Horizontal dashed lines at |LFC| = 1."}
+res_df |>
+  dplyr::filter(!is.na(padj)) |>
+  ggplot(aes(x = log10(baseMean + 1), y = log2FoldChange, colour = significance)) +
+  geom_point(alpha = 0.4, size = 0.8) +
+  geom_hline(yintercept = c(-1, 1), linetype = "dashed", colour = "grey40") +
+  scale_colour_manual(values = c(up="#D6604D", down="#4393C3", ns="grey70", excluded="grey90")) +
+  labs(x = "log10(mean expression + 1)", y = "log2 fold change (athlete / control)",
+       title = "MA plot") +
+  theme_minimal(base_size = 13) +
+  guides(colour = guide_legend(override.aes = list(alpha = 1, size = 2)))
+```
+
+## Top 50 DE Genes
+
+```{r de_table}
+res_df |>
+  dplyr::filter(significance %in% c("up","down")) |>
+  dplyr::slice_min(padj, n = 50, with_ties = FALSE) |>
+  dplyr::select(gene_id, log2FoldChange, lfcSE, padj, significance) |>
+  dplyr::mutate(across(where(is.numeric), ~round(.x, 4))) |>
+  datatable(caption = "Top 50 significant DEGs (padj < 0.05, |LFC| > 1)",
+            filter = "top", rownames = FALSE)
+```
+
+## Top 50 Heatmap
+
+```{r heatmap, fig.height=12, fig.cap="VST-normalised counts for top 50 DEGs, clustered by row and column."}
+dds <- readRDS(params$dds_path)
+top50 <- res_df |>
+  dplyr::filter(significance %in% c("up","down")) |>
+  dplyr::slice_min(padj, n = 50, with_ties = FALSE) |>
+  dplyr::pull(gene_id)
+
+if (length(top50) >= 5) {
+  plot_de_heatmap(dds, top50)
+}
+```
+
+---
+
+# GO & Pathway Enrichment
+
+```{r load_enrich}
+enrich <- readRDS(params$enrich_path)
+go_bp  <- enrich$go_bp_up
+kegg   <- enrich$kegg_up
+react  <- enrich$reactome_up
+```
+
+## GO Biological Process (up-regulated)
+
+```{r go_dotplot, fig.cap="Top 20 enriched GO Biological Process terms among up-regulated genes. Size = gene count; colour = adjusted p-value."}
+if (!is.null(go_bp) && nrow(go_bp) > 0) {
+  dotplot(go_bp, showCategory = 20,
+          title = "GO Biological Process — up-regulated in athletes")
+} else {
+  cat("No significant GO-BP terms detected at padj < 0.05.")
+}
+```
+
+## KEGG Pathways
+
+```{r kegg_barplot, fig.cap="Top enriched KEGG pathways among up-regulated genes."}
+if (!is.null(kegg) && nrow(kegg) > 0) {
+  barplot(kegg, showCategory = 15,
+          title = "KEGG Pathways — up-regulated in athletes")
+} else {
+  cat("No significant KEGG pathways detected at padj < 0.05.")
+}
+```
+
+## Reactome Pathways
+
+```{r reactome, fig.cap="Top Reactome pathways among up-regulated genes."}
+if (!is.null(react) && nrow(react) > 0) {
+  dotplot(react, showCategory = 15,
+          title = "Reactome — up-regulated in athletes")
+} else {
+  cat("No significant Reactome pathways detected at padj < 0.05.")
+}
+```
+
+---
+
+# GSEA — MSigDB Hallmark
+
+```{r gsea_load}
+gsea_res <- readRDS(params$gsea_path)
+gsea_h   <- gsea_res$gsea_h
+```
+
+## Hallmark Gene Sets Bubble Plot
+
+```{r gsea_bubble, fig.cap="Top 25 MSigDB Hallmark gene sets ranked by NES. Red = enriched in athletes; blue = depleted. Bubble size = -log10(adjusted p-value)."}
+plot_gsea_bubble(gsea_h, n_top = 25, title = "GSEA — MSigDB Hallmark")
+```
+
+## Top Enriched Hallmarks Table
+
+```{r gsea_table}
+as.data.frame(gsea_h) |>
+  dplyr::filter(!is.na(padj)) |>
+  dplyr::arrange(padj) |>
+  dplyr::slice_head(n = 20) |>
+  dplyr::mutate(across(c(pval, padj, ES, NES), ~round(.x, 4)),
+                leadingEdge = sapply(leadingEdge, function(x) paste(head(x, 5), collapse=", "))) |>
+  datatable(caption = "Top 20 MSigDB Hallmark gene sets by adjusted p-value",
+            filter = "top", rownames = FALSE)
+```
+
+---
+
+# GTEx Comparison
+
+```{r gtex, fig.cap="Top 12 DE genes: athlete/control samples (coloured points) overlaid on GTEx Muscle-Skeletal distribution (boxplot). Each point is one sample."}
+if (file.exists(params$gtex_path)) {
+  gtex_obj  <- readRDS(params$gtex_path)
+  se        <- readRDS(here("data", "processed", "counts", "se_filtered.rds"))
+  knitr::include_graphics(here("results", "figures", "main", "gtex_muscle_top_de_genes.png"))
+} else {
+  cat("GTEx comparison not yet run. Execute: Rscript R/06_gtex_comparison.R")
+}
+```
+
+---
+
+# GEO Public Dataset Comparison
+
+```{r geo, fig.cap="Combined PCA of WarburgTx athletes and GEO public exercise datasets. Batch-corrected for visualisation only."}
+if (file.exists(params$geo_path)) {
+  knitr::include_graphics(here("results", "figures", "main", "geo_combined_pca.png"))
+} else {
+  cat("GEO comparison not yet run. Execute: Rscript R/07_geo_comparison.R")
+}
+```
+
+---
+
+# Session Info
+
+```{r session}
+sessionInfo()
+```
